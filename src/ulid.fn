@@ -1,0 +1,168 @@
+package ids
+
+import octets
+import std.concurrent
+
+// An identifier of 26 letters and digits whose order is that of the time.
+@concurrent.Transferable()
+struct ULID {
+    // Holds the first eight bytes. The first six of them are the time.
+    High u64
+    // Holds the last eight bytes.
+    Low u64
+
+    // Writes the identifier in capitals.
+    fn String(self) String {
+        written(self.High, self.Low, "0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+    }
+
+    // Returns the same bytes as a UUID, for a column of a database.
+    fn UUID(self) UUID {
+        uuidOf(self.High, self.Low)
+    }
+
+    // Returns when it was made, in thousandths of a second since 1970.
+    fn Time(self) u64 {
+        self.High / 65536
+    }
+
+    // Returns a negative number when this one comes first, zero when both are
+    // the same, and a positive number otherwise.
+    fn Compare(self, other ULID) i32 {
+        if self.High < other.High return -1
+        if self.High > other.High return 1
+        if self.Low < other.Low return -1
+        if self.Low > other.Low return 1
+        0
+    }
+}
+
+// Makes an identifier. Two of the same thousandth of a second have no order;
+// `ULIDs` gives them one.
+fn NewULID() ULID {
+    const chance = numbersOf(UUID.NewV4())
+    ULID {
+        High = now() * 65536 + chance.high / 281474976710656
+        Low = randomWord()
+    }
+}
+
+// Reads an identifier in capitals or small letters. The letters I and L count
+// as 1 and O as 0, as people mix them up.
+fn ParseULID(value String) Option<ULID> {
+    const all = read(value, true) else {
+        return .None
+    }
+    .Some(ULID { High = all.high Low = all.low })
+}
+
+// Returns the bytes of a UUID as an identifier of this kind.
+fn FromUUID(from UUID) ULID {
+    const all = numbersOf(from)
+    ULID { High = all.high Low = all.low }
+}
+
+// Makes identifiers of which each comes after the one before.
+@concurrent.Transferable()
+struct ULIDs {
+    last ULID
+
+    // Makes the next identifier. It counts on when the clock stands still or
+    // goes back.
+    fn Next(&self) ULID {
+        const fresh = NewULID()
+        var high = fresh.High
+        var low = fresh.Low
+        if fresh.Time() <= self.last.Time() {
+            high = self.last.High
+            low = self.last.Low
+            if low == 18446744073709551615 {
+                high += 1
+                low = 0
+            } else {
+                low += 1
+            }
+        }
+        self.last = ULID { High = high Low = low }
+        ULID { High = high Low = low }
+    }
+}
+
+// Starts a row of identifiers.
+fn NewULIDs() ULIDs {
+    ULIDs { last = ULID { High = 0 Low = 0 } }
+}
+
+// The two halves of sixteen bytes.
+struct halves {
+    high u64
+    low u64
+}
+
+// Writes sixteen bytes with 32 signs, five bits each and the first ones last.
+fn written(high u64, low u64, signs String) String {
+    const from = octets.FromText(signs)
+    var upper = high
+    var lower = low
+    var all = octets.New()
+    all.Resize(26, 0)
+    var at usize = 26
+    while at > 0 {
+        at -= 1
+        all.Set(at, from.At(usize.From(lower % 32)))
+        lower = lower / 32 + upper % 32 * 576460752303423488
+        upper = upper / 32
+    }
+    textOf(all)
+}
+
+// Reads what `written` writes. A first sign above 7 has too many bits.
+fn read(value String, isLoose bool) Option<halves> {
+    const from = octets.FromText(value)
+    if from.Len() != 26 || from.At(0) > 55 return .None
+    var high u64 = 0
+    var low u64 = 0
+    var at usize = 0
+    while at < 26 {
+        const code = from.At(at)
+        var digit = digitOf(code)
+        if isLoose {
+            digit = looseDigit(code)
+        }
+        if digit > 31 return .None
+        high = high % 576460752303423488 * 32 + low / 576460752303423488
+        low = low % 576460752303423488 * 32 + digit
+        at += 1
+    }
+    .Some(halves { high = high low = low })
+}
+
+fn looseDigit(code u64) u64 {
+    const isCapital = code >= 65 && code <= 90
+    const small = code + 32 if isCapital else code
+    if small == 105 || small == 108 return 1
+    if small == 111 return 0
+    digitOf(small)
+}
+
+// Returns the worth of a digit or a small letter, or 32 for all else. The
+// letters i, l, o and u are left out.
+@total
+fn digitOf(code u64) u64
+ensures result <= 32
+{
+    if code >= 48 && code <= 57 return code - 48
+    if code >= 97 && code <= 104 return code - 87
+    if code >= 106 && code <= 107 return code - 88
+    if code >= 109 && code <= 110 return code - 89
+    if code >= 112 && code <= 116 return code - 90
+    if code >= 118 && code <= 122 return code - 91
+    32
+}
+
+fn textOf(data octets.Octets) String {
+    const out = data.Text() else {
+        panic("signs that are no text")
+    }
+    out
+}

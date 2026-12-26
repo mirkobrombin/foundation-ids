@@ -1,0 +1,55 @@
+package ids
+
+import octets
+import std.text
+
+fn numbersOf(from UUID) halves {
+    const all = from.String()
+    const words = slice(all, 0, 8) + slice(all, 9, 13) + slice(all, 14, 18) +
+        slice(all, 19, 23) + slice(all, 24, 36)
+    const data = octets.FromHex(words) else {
+        panic("a UUID without digits")
+    }
+    halves { high = data.Big(0, 8) low = data.Big(8, 8) }
+}
+
+fn uuidOf(high u64, low u64) UUID {
+    var data = octets.New()
+    data.PushBig(high, 8)
+    data.PushBig(low, 8)
+    const hex = data.Hex()
+    var out = ""
+    var start u64 = 0
+    // There are lines after 8, 12, 16 and 20 digits.
+    var end u64 = 8
+    while end < 24 {
+        out = out + slice(hex, start, end) + "-"
+        start = end
+        end += 4
+    }
+    const known = UUID.Parse(out + slice(hex, start, 32)) else {
+        panic("a UUID with wrong digits")
+    }
+    known
+}
+
+fn slice(value String, start u64, end u64) String {
+    const out = text.Slice(value, start, end) else {
+        panic("a place out of the text")
+    }
+    out
+}
+
+// Returns the time in thousandths of a second since 1970. UUIDs of version 7
+// carry it.
+fn now() u64 {
+    numbersOf(UUID.NewV7()).high / 65536
+}
+
+// Returns 64 random bits. All of the second half of a UUID of version 4 is
+// random but its first two bits, and so is the start of the first half.
+fn randomWord() u64 {
+    const from = numbersOf(UUID.NewV4())
+    const top = from.high / 4611686018427387904
+    top * 4611686018427387904 + from.low % 4611686018427387904
+}

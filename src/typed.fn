@@ -1,0 +1,75 @@
+package ids
+
+import octets
+import std.text
+
+// An identifier that says what it is for, such as
+// `user_01h455vb4pex5vsknk084sn02q`.
+struct TypeID {
+    // Holds what it is for, in small letters with lines between words, or
+    // nothing.
+    Prefix String
+    // Holds the identifier itself.
+    ID UUID
+
+    // Writes the identifier.
+    fn String(self) String {
+        const all = numbersOf(self.ID)
+        const out = written(
+            all.high,
+            all.low,
+            "0123456789abcdefghjkmnpqrstvwxyz"
+        )
+        if self.Prefix == "" return out
+        self.Prefix + "_" + out
+    }
+}
+
+// Makes an identifier whose order is that of the time. It gives nothing when
+// the prefix has other than small letters, a line at an end, or more than 63
+// signs.
+fn NewTypeID(prefix String) Option<TypeID> {
+    Typed(prefix, UUID.NewV7())
+}
+
+// Puts a prefix to an identifier that is there already, under the same rules.
+fn Typed(prefix String, id UUID) Option<TypeID> {
+    if !isPrefix(prefix) return .None
+    .Some(TypeID { Prefix = text.Copy(prefix) ID = id })
+}
+
+// Reads an identifier. Compare its prefix with the one that belongs there.
+fn ParseTypeID(value String) Option<TypeID> {
+    const size = text.ByteLen(value)
+    if size < 26 return .None
+    const data = octets.FromText(value)
+    const start = data.Len() - 26
+    const all = read(textOr(data.Part(start, data.Len())), false) else {
+        return .None
+    }
+    const id = uuidOf(all.high, all.low)
+    if start == 0 return Typed("", id)
+    if start == 1 || data.At(start - 1) != 95 return .None
+    Typed(textOr(data.Part(0, start - 1)), id)
+}
+
+// Returns nothing when a text was cut within a character.
+fn textOr(data octets.Octets) String {
+    const out = data.Text() else {
+        return ""
+    }
+    out
+}
+
+fn isPrefix(prefix String) bool {
+    const data = octets.FromText(prefix)
+    if data.IsEmpty() return true
+    if data.Len() > 63 || data.At(0) == 95 return false
+    var at usize = 0
+    while at < data.Len() {
+        const code = data.At(at)
+        if code != 95 && (code < 97 || code > 122) return false
+        at += 1
+    }
+    data.At(at - 1) != 95
+}

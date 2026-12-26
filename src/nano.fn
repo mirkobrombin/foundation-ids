@@ -1,0 +1,36 @@
+package ids
+
+import unicode
+
+// Returns a random text of small and large letters, digits, lines and
+// underlines, which fits into addresses. Text of 21 signs is as hard to guess
+// as a random UUID.
+fn Nano(size usize) String {
+    NanoOf(
+        size,
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz-"
+    )
+}
+
+// Returns a random text of the characters given, each as likely as the
+// others. There must be at least one.
+fn NanoOf(size usize, characters String) String {
+    const codes = unicode.Codes(characters)
+    const count = u64.From(codes.Len())
+    if count == 0 {
+        panic("no characters to choose from")
+    }
+    // Words past the last whole round would favor the first characters.
+    const most u64 = 18446744073709551615
+    const last = most - most % count
+    var out = codes.Copy()
+    out.Resize(size, 0)
+    var at usize = 0
+    while at < size {
+        const word = randomWord()
+        if word >= last continue
+        out.Set(at, codes.At(usize.From(word % count)))
+        at += 1
+    }
+    unicode.FromCodes(out)
+}

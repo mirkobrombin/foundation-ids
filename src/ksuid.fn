@@ -1,0 +1,108 @@
+package ids
+
+import octets
+import std.concurrent
+import std.time
+import vec
+
+// An identifier of 27 letters and digits whose order is that of the seconds.
+@concurrent.Transferable()
+struct KSUID {
+    // Holds the 20 bytes. The first four count the seconds since May 2014.
+    Data octets.Octets
+
+    // Writes the identifier.
+    fn String(self) String {
+        const signs = octets.FromText(
+            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        )
+        var parts = vec.NewWords()
+        var at usize = 0
+        while at < 20 {
+            parts.Push(self.Data.Big(at, 4))
+            at += 4
+        }
+        var out = octets.New()
+        out.Resize(27, 0)
+        var place usize = 27
+        while place > 0 {
+            place -= 1
+            const digit = divided(&parts)
+            out.Set(place, signs.At(usize.From(digit)))
+        }
+        textOf(out)
+    }
+
+    // Returns when it was made, in seconds since 1970.
+    fn Time(self) u64 {
+        self.Data.Big(0, 4) + 1400000000
+    }
+}
+
+// Divides a number of five parts by 62 and returns the rest.
+fn divided(&parts vec.Words) u64 {
+    var rest u64 = 0
+    var at usize = 0
+    while at < parts.Len() {
+        const here = rest * 4294967296 + parts.At(at)
+        parts.Set(at, here / 62)
+        rest = here % 62
+        at += 1
+    }
+    rest
+}
+
+// Makes an identifier.
+fn NewKSUID() KSUID {
+    var out = octets.New()
+    // The seconds fit until the year 2150.
+    out.PushBig((time.Now().Unix() - 1400000000) % 4294967296, 4)
+    out.PushBig(randomWord(), 8)
+    out.PushBig(randomWord(), 8)
+    KSUID { Data = out }
+}
+
+// Reads an identifier.
+fn ParseKSUID(value String) Option<KSUID> {
+    const from = octets.FromText(value)
+    if from.Len() != 27 return .None
+    var parts = vec.NewWords()
+    parts.Resize(5, 0)
+    var at usize = 0
+    while at < 27 {
+        const digit = largeDigit(from.At(at))
+        if digit > 61 || !isGrown(&parts, digit) return .None
+        at += 1
+    }
+    var out = octets.New()
+    at = 0
+    while at < 5 {
+        out.PushBig(parts.At(at), 4)
+        at += 1
+    }
+    .Some(KSUID { Data = out })
+}
+
+// Takes one more digit. It returns false when the number is too large.
+fn isGrown(&parts vec.Words, digit u64) bool {
+    var carry = digit
+    var at = parts.Len()
+    while at > 0 {
+        at -= 1
+        const here = parts.At(at) * 62 + carry
+        parts.Set(at, here % 4294967296)
+        carry = here / 4294967296
+    }
+    carry == 0
+}
+
+// Returns the worth of a digit or a letter, or 62 for all else.
+@total
+fn largeDigit(code u64) u64
+ensures result <= 62
+{
+    if code >= 48 && code <= 57 return code - 48
+    if code >= 65 && code <= 90 return code - 55
+    if code >= 97 && code <= 122 return code - 61
+    62
+}

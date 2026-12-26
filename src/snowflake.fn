@@ -1,0 +1,58 @@
+package ids
+
+import std.concurrent
+
+// What a number made by `Snowflakes` holds.
+@concurrent.Transferable()
+struct Snowflake {
+    // Holds when it was made, in thousandths of a second since 1970.
+    Time u64
+    // Holds the number of the maker, below 1024.
+    Node u64
+    // Holds its place among those of the same time, below 4096.
+    Place u64
+}
+
+// Makes numbers of 63 bits whose order is that of the time. Makers with
+// different numbers never make the same one, without asking each other.
+@concurrent.Transferable()
+struct Snowflakes {
+    node u64
+    epoch u64
+    // Holds the time and the place of the last one as one number.
+    last u64
+
+    // Makes the next number. It counts on when the clock stands still or goes
+    // back, and when more than 4096 are made at the same time.
+    fn Next(&self) u64 {
+        const time = now()
+        var fresh u64 = 0
+        if time > self.epoch {
+            fresh = (time - self.epoch) * 4096
+        }
+        if fresh <= self.last {
+            fresh = self.last + 1
+        }
+        self.last = fresh
+        const passed = fresh / 4096 % 2199023255552
+        passed * 4194304 + self.node * 4096 + fresh % 4096
+    }
+
+    // Takes a number apart.
+    fn Read(self, value u64) Snowflake {
+        Snowflake {
+            Time = value / 4194304 + self.epoch
+            Node = value / 4096 % 1024
+            Place = value % 4096
+        }
+    }
+}
+
+// Starts a maker. Each one that runs at the same time needs a number of its
+// own below 1024. The epoch is when time starts, in thousandths of a second
+// since 1970: numbers last for 69 years from then. It must stay the same for
+// ever, and that of Twitter is 1288834974657.
+fn NewSnowflakes(node u64, epoch u64) Option<Snowflakes> {
+    if node >= 1024 return .None
+    .Some(Snowflakes { node = node epoch = epoch last = 0 })
+}

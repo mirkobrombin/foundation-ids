@@ -1,0 +1,239 @@
+package ids
+
+import octets
+import std.format
+import std.fs
+import std.text
+import std.time
+import unicode
+import vec
+
+fn wordsOf(line String) vec.Vec<String> {
+    var out = vec.New<String>()
+    var rest = text.Copy(line)
+    while true {
+        const gap = text.Find(rest, " ") else {
+            break
+        }
+        out.Push(slice(rest, 0, gap))
+        rest = slice(rest, gap + 1, text.ByteLen(rest))
+    }
+    out.Push($rest)
+    out
+}
+
+fn at(words vec.Vec<String>, place usize) String {
+    const out = words.At(place, text.Copy) else {
+        panic("the vectors are cut short")
+    }
+    out
+}
+
+fn ulid(value String) ULID {
+    const out = ParseULID(value) else {
+        panic("not read: " + value)
+    }
+    out
+}
+
+fn checkULID(words vec.Vec<String>) void {
+    const one = ulid(at(words, 1))
+    expect(one.String() == at(words, 1))
+    expect(format.U64(one.Time()) == at(words, 2))
+    var data = octets.New()
+    data.PushBig(one.High, 8)
+    data.PushBig(one.Low, 8)
+    expect(data.Hex() == at(words, 3))
+    expect(FromUUID(one.UUID()).Compare(one) == 0)
+    expect(ulid(unicode.Lower(at(words, 1))).Compare(one) == 0)
+}
+
+fn checkKSUID(words vec.Vec<String>) void {
+    const one = ParseKSUID(at(words, 1)) else {
+        panic("not read: " + at(words, 1))
+    }
+    expect(one.Data.Hex() == at(words, 3))
+    expect(one.String() == at(words, 1))
+    expect(format.U64(one.Time()) == at(words, 2))
+}
+
+fn checkTyped(words vec.Vec<String>) void {
+    const one = ParseTypeID(at(words, 1)) else {
+        panic("not read: " + at(words, 1))
+    }
+    expect(one.ID.String() == at(words, 3))
+    expect(one.String() == at(words, 1))
+    if at(words, 2) == "-" {
+        expect(one.Prefix == "")
+        return
+    }
+    expect(one.Prefix == at(words, 2))
+}
+
+test "identifiers are those of others" {
+    const all = fs.ReadTextSync("testdata/vectors.txt", 1000000) else {
+        panic("no vectors")
+    }
+    var rest = all
+    var count = 0
+    while true {
+        const end = text.Find(rest, "\n") else {
+            break
+        }
+        const words = wordsOf(slice(rest, 0, end))
+        rest = slice(rest, end + 1, text.ByteLen(rest))
+        count += 1
+        if at(words, 0) == "ulid" {
+            checkULID(words)
+            continue
+        }
+        if at(words, 0) == "ksuid" {
+            checkKSUID(words)
+            continue
+        }
+        checkTyped(words)
+    }
+    expect(count == 129)
+}
+
+test "wrong identifiers are not read" {
+    for value in [
+        "",
+        "8ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+        "0000000000000000000000000",
+        "000000000000000000000000000",
+        "0000000000000000000000000U",
+        "0000000000000000000000000-"
+    ] {
+        expect(ParseULID(value).IsNone())
+    }
+    expect(ulid("0000000000000000000000OIL1").Low == 1 * 1024 + 1 * 32 + 1)
+    for value in [
+        "aWgEPTl1tmebfsQzFP4bxwgy80W",
+        "zzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "00000000000000000000000000",
+        "00000000000000000000000000-"
+    ] {
+        expect(ParseKSUID(value).IsNone())
+    }
+}
+
+test "wrong types are not read" {
+    const zeros = "00000000000000000000000000"
+    for value in [
+        "PREFIX_" + zeros,
+        "12345_" + zeros,
+        "pre.fix_" + zeros,
+        "préfix_" + zeros,
+        "  prefix_" + zeros,
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl_" +
+        zeros,
+        "_" + zeros,
+        "_",
+        "prefix_1234567890123456789012345",
+        "prefix_123456789012345678901234567",
+        "prefix_1234567890123456789012345 ",
+        "prefix_0123456789ABCDEFGHJKMNPQRS",
+        "prefix_123456789-123456789-123456",
+        "prefix_ooooooiiiiiiuuuuuuulllllll",
+        "prefix_i23456789ol23456789oi23456",
+        "prefix_123456789-0123456789-0123456",
+        "prefix_8zzzzzzzzzzzzzzzzzzzzzzzzz",
+        "_prefix_" + zeros,
+        "prefix__" + zeros,
+        "é1234567890123456789012345",
+        "",
+        "prefix_"
+    ] {
+        expect(ParseTypeID(value).IsNone())
+    }
+}
+
+test "new identifiers carry the time" {
+    const before = time.Now().Unix()
+    const one = NewULID().Time() / 1000
+    const other = NewKSUID().Time()
+    const typed = NewTypeID("user") else {
+        panic("the prefix is fine")
+    }
+    const after = time.Now().Unix()
+    // The clock of UUIDs may run ahead of itself a little.
+    expect(one >= before && one <= after + 1)
+    expect(other >= before && other <= after)
+    expect(text.StartsWith(typed.String(), "user_0"))
+    expect(NewTypeID("User").IsNone())
+}
+
+test "a row of identifiers goes up" {
+    var row = NewULIDs()
+    var last = row.Next()
+    var turn = 0
+    while turn < 5000 {
+        const one = row.Next()
+        expect(one.Compare(last) > 0)
+        expect(text.Compare(one.String(), last.String()) > 0)
+        last = one
+        turn += 1
+    }
+    var full = ULIDs {
+        last = ULID {
+            High = 18446744073709486080
+            Low = 18446744073709551615
+        }
+    }
+    const next = full.Next()
+    expect(next.High == 18446744073709486081 && next.Low == 0)
+}
+
+test "numbers of makers go up and differ" {
+    const epoch u64 = 1288834974657
+    const fresh = NewSnowflakes(1023, epoch) else {
+        panic("the node is fine")
+    }
+    var maker = fresh
+    var last u64 = 0
+    var turn = 0
+    while turn < 10000 {
+        const one = maker.Next()
+        expect(one > last)
+        last = one
+        turn += 1
+    }
+    const known = maker.Read(1541815603606036480)
+    expect(known.Time == 1656432460105)
+    expect(known.Node == 378 && known.Place == 0)
+    const mine = maker.Read(last)
+    expect(mine.Node == 1023 && mine.Time / 1000 <= time.Now().Unix() + 5)
+    expect(NewSnowflakes(1024, epoch).IsNone())
+}
+
+test "random texts take all characters" {
+    expect(text.ByteLen(Nano(21)) == 21 && Nano(21) != Nano(21))
+    expect(Nano(0) == "" && NanoOf(3, "a") == "aaa")
+    var counts = vec.NewWords()
+    counts.Resize(3, 0)
+    const codes = unicode.Codes(NanoOf(3000, "aéz"))
+    expect(codes.Len() == 3000)
+    var place usize = 0
+    while place < codes.Len() {
+        const code = codes.At(place)
+        const slot usize = 0 if code == 97 else 1
+        counts.Set(slot, counts.At(slot) + 1)
+        place += 1
+    }
+    // About 1000 and 2000, with room for seven deviations.
+    expect(counts.At(0) > 800 && counts.At(0) < 1200)
+}
+
+test "all bits of random numbers change" {
+    var ones u64 = 0
+    var zeros u64 = 0
+    var turn = 0
+    while turn < 200 {
+        const word = randomWord()
+        ones = ones | word
+        zeros = zeros | (word ^ 18446744073709551615)
+        turn += 1
+    }
+    expect(ones == 18446744073709551615 && zeros == ones)
+}
